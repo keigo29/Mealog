@@ -35,7 +35,8 @@ const tableReady = fetch('data/seibun.json').then(r => { if (!r.ok) throw new Er
 
 const slotNow = () => { const t = new Date().getHours() + new Date().getMinutes() / 60; return t < 10.5 ? '朝' : t < 15 ? '昼' : t < 17.5 ? '間食' : t < 22 ? '夜' : '夜食'; };
 const slotName = s => ({ 朝: '朝ごはん', 昼: '昼ごはん', 夜: '夜ごはん' }[s] || s || '食事');
-const dateLabel = d => (d === today() ? '今日' : d === C.addDays(today(), -1) ? '昨日' : d);
+const dateLabel = d => (d === today() ? '今日' : d === C.addDays(today(), -1) ? '昨日' : `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`);
+const small = text => h('span', { class: 'unitText' }, text);
 const newId = p => `${p}-${crypto.randomUUID().slice(0, 13)}`;
 const dayOf = d => state.data.days?.[d];
 
@@ -100,7 +101,7 @@ function go(view, patch = {}) {
 }
 function draw() {
   document.body.classList.toggle('recording', ui.view === 'record');
-  $('#view').replaceChildren(...({ today: todayView, record: recordView, week: weekView, settings: settingsView })[ui.view]());
+  $('#view').replaceChildren(...({ today: todayView, record: recordView, week: weekView, settings: settingsView })[ui.view]().filter(Boolean));
   const tab = (view, name, label, run) => h('button', { type: 'button', 'aria-current': ui.view === view ? 'page' : null, onclick: run }, icon(name), label);
   $('#tabs').hidden = ui.view === 'record';
   $('#tabs').replaceChildren(tab('today', 'utensils', '今日', () => go('today', { date: today() })), tab('scan', 'scan-barcode', '読み取る', () => openScan()),
@@ -111,71 +112,83 @@ function draw() {
 
 // ---- 今日 ------------------------------------------------------------------
 function todayView() {
-  const isToday = ui.date === today();
-  const move = n => go('today', { date: C.addDays(ui.date, n) });
   return [
-    h('header', { class: 'top' }, iconBtn('chevron-left', '前の日', () => move(-1)),
-      h('h1', {}, `${dateLabel(ui.date)}（${C.weekday(ui.date)}）`),
-      iconBtn('chevron-right', '次の日', () => move(1), { disabled: isToday }),
-      iconBtn('settings', '設定', () => go('settings'))),
+    h('header', { class: 'top' }, h('span', { class: 'logo' }, icon('utensils')), h('h1', {}, '食事記録'), iconBtn('settings', '設定', () => go('settings'))),
     h('div', { id: 'sync' }),
+    weekStrip(),
     leftCard(),
-    h('button', { type: 'button', class: 'cta wide with', onclick: () => openRecord(ui.date) }, icon('plus'), '食事を記録'),
-    h('div', { style: 'height:16px' }),
+    h('button', { type: 'button', class: 'cta wide with', style: 'margin-bottom:24px', onclick: () => openRecord(ui.date) }, icon('plus'), '食事を記録'),
     mealsCard(),
   ];
+}
+/** その週の7日。黒＝記録あり、枠線＝いま見ている日 */
+function weekStrip() {
+  return h('div', { class: 'week', role: 'group', 'aria-label': '日を選ぶ' }, C.weekDays(C.mondayOf(ui.date)).map(d => {
+    const has = (dayOf(d)?.meals || []).some(C.isEaten) || C.dayTotal(dayOf(d)).has;
+    return h('button', { type: 'button', class: has ? 'has' : '', disabled: d > today(), 'aria-current': d === ui.date ? 'date' : null,
+      'aria-label': `${Number(d.slice(5, 7))}月${Number(d.slice(8))}日（${C.weekday(d)}）${has ? '記録あり' : ''}`, onclick: () => go('today', { date: d }) },
+    h('span', { class: 'd' }, C.weekday(d)), h('span', { class: 'm num' }, Number(d.slice(8))));
+  }));
+}
+function dayNav() {
+  const move = n => go('today', { date: C.addDays(ui.date, n) });
+  return h('div', { class: 'dayNav' }, iconBtn('chevron-left', '前の日', () => move(-1)),
+    h('h2', {}, `${ui.date.replaceAll('-', '.')}（${C.weekday(ui.date)}）`),
+    iconBtn('chevron-right', '次の日', () => move(1), { disabled: ui.date === today() }));
 }
 function leftCard() {
   const rules = C.rulesFor(state.data, ui.date);
   const t = C.dayTotal(dayOf(ui.date));
-  if (!rules) return h('section', { class: 'card stack' }, h('h2', {}, state.data.rules ? 'この日の枠は記録がありません' : '枠がまだありません'),
+  if (!rules) return h('section', { class: 'card stack' }, dayNav(), h('h2', {}, state.data.rules ? 'この日の枠は記録がありません' : '枠がまだありません'),
     h('p', {}, state.data.rules ? `食べた分は ${t.has ? C.fmt(t.kcal) + 'kcal' : '未記録'} です。` : '枠は Cmd の Data/shokuji.json から読みます。Cmd とつなぐと、残りが出ます。'),
-    !cmd.connected() && h('button', { type: 'button', onclick: () => go('settings') }, 'Cmd とつなぐ'));
+    !cmd.connected() && h('button', { type: 'button', class: 'cta wide', onclick: () => go('settings') }, 'Cmd とつなぐ'));
   const goal = C.kcalGoal(rules, t.heavy || 0), eaten = t.kcal || 0, left = goal - eaten;
   const isToday = ui.date === today(), about = t.estimated || t.planned ? '約' : '';
-  const R = 80, len = 2 * Math.PI * R, k = Math.min(1, Math.max(0, eaten / goal));
-  return h('section', { class: 'card left', 'aria-label': '枠の残り' },
-    h('h2', {}, left < 0 ? '枠より多い分' : isToday ? '今日の残り枠' : '枠との差'),
-    h('p', { class: 'big' }, num(C.fmt(Math.abs(left))), h('span', {}, left < 0 ? 'kcal 多い' : 'kcal')),
-    h('div', { class: 'ring', role: 'img', 'aria-label': `${C.fmt(goal)}kcal のうち ${C.fmt(eaten)}kcal` },
-      svg('svg', { viewBox: '0 0 176 176' }, svg('circle', { class: 't', cx: 88, cy: 88, r: R }),
-        ...(k > 0 ? [svg('circle', { class: 'v', cx: 88, cy: 88, r: R, 'stroke-dasharray': `${len * k} ${len}` })] : [])),
-      h('div', {}, h('span', {}, '食べた分'), num(about + C.fmt(eaten)), h('span', {}, '枠 ', num(C.fmt(goal))))),
+  // 目盛りは72本。食べた分だけ黒くする（少しでも食べたら1本）
+  const TICKS = 72, R = 120, on = eaten > 0 ? Math.min(TICKS, Math.max(1, Math.round(eaten / goal * TICKS))) : 0;
+  const ticks = (cls, n) => svg('circle', { class: cls, cx: 132, cy: 132, r: R, pathLength: TICKS * 10, 'stroke-dasharray': [...Array(n)].flatMap((_, i) => (i === n - 1 ? [4, TICKS * 10 - n * 10 + 6] : [4, 6])).join(' ') });
+  return h('section', { class: 'card', 'aria-label': '枠の残り' }, dayNav(),
+    h('div', { class: `dial${left < 0 ? ' over' : ''}` },
+      svg('svg', { viewBox: '0 0 264 264', 'aria-hidden': 'true' }, ticks('t', TICKS), ...(on ? [ticks('v', on)] : [])),
+      h('div', {}, h('span', { class: 'label' }, left < 0 ? '枠より多い分' : isToday ? '今日の残り枠' : '枠との差'),
+        num(C.fmt(Math.abs(left)), 'big'), h('span', { class: 'kcal' }, left < 0 ? 'kcal 多い' : 'kcal'),
+        h('span', { class: 'eaten' }, '食べた分 ', num(about + C.fmt(eaten))), h('span', { class: 'sub', style: 'font-size:12px' }, '枠 ', num(C.fmt(goal))))),
     h('ul', { class: 'pfc' }, C.NUTRIENTS.filter(n => rules[n.key] != null).map(n => nutrientRow(n, rules[n.key], t))),
-    t.missing.length > 0 && h('p', { class: 'note', style: 'text-align:left;margin-top:16px' }, icon('triangle-alert'), h('span', {}, `${t.missing.join('・')}は、カロリーが分からないので数えていません`)),
-    t.planned && h('p', { class: 'note', style: 'text-align:left;margin-top:16px' }, icon('triangle-alert'), h('span', {}, `合計に予定の分が入っています${t.note && t.note !== '予定' ? `（${t.note}）` : ''}`)));
+    t.missing.length > 0 && h('p', { class: 'note gap' }, icon('triangle-alert'), h('span', {}, `${t.missing.join('・')}は、カロリーが分からないので数えていません`)),
+    t.planned && h('p', { class: 'note gap' }, icon('triangle-alert'), h('span', {}, `合計に予定の分が入っています${t.note && t.note !== '予定' ? `（${t.note}）` : ''}`)));
 }
 function nutrientRow(n, rule, t) {
   const [lo, hi] = C.range(rule), top = hi ?? lo, have = t[n.key], v = have ?? 0;
   const unknown = t.partial[n.key] && t.has;
-  let rest;
-  if (hi != null && v > hi) rest = h('span', { class: 'state' }, icon('triangle-alert'), num(C.fmt(v - hi)), 'g 多い');
-  else if (lo != null && v >= lo && have != null && lo !== hi) rest = h('span', { class: 'state' }, icon('check'), hi == null ? '届いた' : ['あと', num(C.fmt(hi - v)), 'g まで']);
-  else rest = h('span', {}, 'あと ', num(lo != null && hi != null && lo !== hi ? `${C.fmt(Math.max(0, lo - v))}〜${C.fmt(hi - v)}` : C.fmt(Math.max(0, top - v))), 'g');
-  return h('li', {},
-    h('div', { class: 'row' }, h('span', {}, n.label), h('span', { class: 'rest' }, rest)),
+  let word = 'あと', value;
+  if (hi != null && v > hi) { word = h('span', { class: 'state' }, icon('triangle-alert'), '多い'); value = C.fmt(v - hi); }
+  else if (lo != null && v >= lo && have != null && lo !== hi) { word = h('span', { class: 'state' }, icon('check'), hi == null ? '届いた' : '届いた・上限まで'); value = hi == null ? C.fmt(v) : C.fmt(hi - v); }
+  else value = lo != null && hi != null && lo !== hi ? `${C.fmt(Math.max(0, lo - v))}〜${C.fmt(hi - v)}` : C.fmt(Math.max(0, top - v));
+  return h('li', { class: n.key },
+    h('span', { class: 'name' }, h('i', { class: 'dot' }), n.label), h('span', { class: 'rest' }, word), h('span', { class: 'value' }, num(value), small('g')),
     h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `transform:scaleX(${Math.min(1, v / top)})` }), lo != null && hi != null && lo < hi && h('b', { style: `left:${(lo / hi) * 100}%` })),
-    h('div', { class: 'row sub' }, h('span', {}, '食べた分 ', num(have == null ? '—' : C.fmt(have)), 'g', unknown ? '（未入力あり）' : ''), h('span', {}, '枠 ', num(C.goalText(rule, 'g')))));
+    h('p', { class: 'foot' }, num(`${have == null ? '—' : C.fmt(have)}/${C.goalText(rule, 'g')}`)),
+    unknown && h('p', { class: 'foot' }, '未入力あり'));
 }
 function mealsCard() {
   const day = dayOf(ui.date), meals = day?.meals || [];
   const groups = [...C.SLOTS, ''].map(s => [s, meals.filter(m => (C.SLOTS.includes(m.slot) ? m.slot : '') === s)]).filter(([, l]) => l.length);
-  return h('section', { class: 'card' }, h('h2', {}, `${dateLabel(ui.date)}の食事`),
-    !groups.length && h('p', { class: 'sub', style: 'margin-top:8px' }, 'まだ記録はありません。「食事を記録」から足せます。'),
+  return h('section', { class: 'section' }, h('h2', {}, `${dateLabel(ui.date)}の食事`), h('div', { class: 'card' },
+    !groups.length && h('div', { class: 'empty' }, icon('utensils'), 'まだ記録はありません'),
     groups.map(([slot, list]) => {
       const nums = list.filter(m => C.isEaten(m) && C.isNum(m.kcal));
-      return h('div', { class: 'slot' }, h('h3', {}, h('span', {}, slot || '時間帯なし'), nums.length > 1 && h('span', {}, num(C.fmt(nums.reduce((a, m) => a + m.kcal, 0))), 'kcal')),
+      return h('div', { class: 'slot' }, h('h3', {}, h('span', {}, slot || '時間帯なし'), nums.length > 1 && h('span', {}, '計 ', num(C.fmt(nums.reduce((a, m) => a + m.kcal, 0))), 'kcal')),
         h('ul', {}, list.map(m => h('li', {}, mealRow(m)))));
     }),
     day?.base && C.isNum(day.base.kcal) && h('p', { class: 'sub', style: 'margin-top:16px' }, '内訳が分からない分が ', num(C.fmt(day.base.kcal)), 'kcal あります。合計には入っています。'),
-    day?.memo && h('p', { class: 'sub', style: 'margin-top:16px' }, `メモ：${day.memo}`));
+    day?.memo && h('p', { class: 'sub', style: 'margin-top:16px' }, `メモ：${day.memo}`)));
 }
 const tag = (name, text) => h('span', { class: 'tag' }, name && icon(name), text);
 function mealRow(m) {
   const tags = [m.status === '予定' && tag('calendar-days', '予定'), m.heavy && tag('flame', '重い食事'), m.estimated && tag(null, '推定'), m.memo && tag(null, m.memo)].filter(Boolean);
   return h('button', { type: 'button', class: 'meal', onclick: () => openSheet({ mode: 'edit', date: ui.date, meal: m }) },
     h('span', { class: 'name' }, C.mealText(m, false) || m.status, tags.length > 0 && h('span', { class: 'tags' }, tags)),
-    h('span', { class: 'kcal' }, C.isNum(m.kcal) ? [num(C.fmt(m.kcal)), 'kcal'] : C.isEaten(m) ? '—' : ''));
+    h('span', { class: 'kcal' }, C.isNum(m.kcal) ? [num(C.fmt(m.kcal)), small('kcal')] : C.isEaten(m) ? '—' : ''));
 }
 
 // ---- 記録 ------------------------------------------------------------------
@@ -186,9 +199,9 @@ function seg(name, list, value, onpick, label) {
 function recordView() {
   const input = h('input', { type: 'search', id: 'q', 'aria-label': '食品を探す', placeholder: '食品を探す', autocomplete: 'off', enterkeyhint: 'search', value: ui.query, oninput: e => { ui.query = e.target.value; drawResults(); } });
   return [
-    h('header', { class: 'top' }, iconBtn('arrow-left', '戻る', () => go('today')), h('h1', {}, `${dateLabel(ui.date)}の食事を記録`), h('span', { style: 'width:48px' })),
+    h('header', { class: 'top' }, iconBtn('arrow-left', '戻る', () => go('today')), h('h1', {}, `${dateLabel(ui.date)}の食事を記録`)),
     h('div', { class: 'stack' }, seg('slot', C.SLOTS, ui.slot, v => { ui.slot = v; drawResults(); }, '時間帯'), h('div', { id: 'results' })),
-    h('div', { class: 'searchbar' }, h('div', {}, input, iconBtn('scan-barcode', 'バーコードを読み取る', () => openScan(), { style: 'background:var(--soft)' }))),
+    h('div', { class: 'searchbar' }, h('div', {}, icon('search'), input, iconBtn('scan-barcode', 'バーコードを読み取る', () => openScan(), { class: 'iconBtn fill' }))),
   ];
 }
 function drawResults() {
@@ -201,29 +214,29 @@ function drawResults() {
     box.replaceChildren(h('div', { class: 'stack' },
       copies.length > 0 && h('section', { class: 'stack8' }, h('h2', {}, '前と同じ'), copies.map(copyBtn)),
       h('section', { class: 'stack8' }, h('h2', {}, 'よく使う食品'),
-        ranked.length ? h('div', { class: 'chips' }, ranked.slice(0, 16).map(chip)) : h('p', { class: 'sub' }, 'まだ食品はありません。下の欄で探すか、「新しく登録」で足せます。'), h('button', { type: 'button', class: 'with', onclick: () => openNew() }, icon('plus'), '新しく登録'))));
+        ranked.length ? h('div', { class: 'chips' }, ranked.slice(0, 16).map(chip)) : h('p', { class: 'sub' }, 'まだ食品はありません。下の欄で探すか、「新しく登録」で足せます。'), h('button', { type: 'button', class: 'with wide', style: 'background:var(--card)', onclick: () => openNew() }, icon('plus'), '新しく登録'))));
     return;
   }
   const hit = C.matcher(q);
   const mine = ranked.filter(r => hit(r.food.name)).slice(0, 20);
   const base = table ? C.searchTable(table.foods, q) : [];
   box.replaceChildren(h('div', { class: 'stack' },
-    mine.length > 0 && h('section', {}, h('h2', {}, '登録した食品'), h('ul', {}, mine.map(r => h('li', { class: 'found' },
+    mine.length > 0 && h('section', { class: 'section' }, h('h2', {}, '登録した食品'), h('ul', { class: 'card list' }, mine.map(r => h('li', { class: 'found' },
       h('button', { type: 'button', class: 'pick', onclick: () => quickAdd(r) }, foodLines(r.food, r.amount)),
       iconBtn('sliders-horizontal', `${r.food.name}の量を変えて記録`, () => openSheet({ mode: 'add', food: r.food, amount: r.amount })))))),
-    base.length > 0 && h('section', {}, h('h2', {}, '食品成分表'), h('p', { class: 'sub' }, '選ぶと、量を決めて記録できます'), h('ul', {}, base.map(f => h('li', { class: 'found' },
+    base.length > 0 && h('section', { class: 'section' }, h('h2', {}, '食品成分表'), h('ul', { class: 'card list' }, base.map(f => h('li', { class: 'found' },
       h('button', { type: 'button', class: 'pick', onclick: () => openSheet({ mode: 'add', food: C.fromTable(f), fresh: true }) }, foodLines(C.fromTable(f), 100)))))),
     !table && h('p', { class: 'sub' }, '食品成分表を読み込んでいます'),
     table?.failed && h('p', { class: 'note' }, icon('triangle-alert'), '食品成分表を読み込めませんでした。開き直してください'),
     !mine.length && !base.length && table && h('section', { class: 'card stack' }, h('p', {}, `「${q}」は見つかりませんでした。`), h('button', { type: 'button', class: 'with', onclick: () => openNew({ name: q }) }, icon('plus'), 'この名前で登録')),
-    (mine.length > 0 || base.length > 0) && h('button', { type: 'button', class: 'with', onclick: () => openNew({ name: q }) }, icon('plus'), '新しく登録')));
+    (mine.length > 0 || base.length > 0) && h('button', { type: 'button', class: 'with wide', style: 'background:var(--card)', onclick: () => openNew({ name: q }) }, icon('plus'), '新しく登録')));
 }
 function foodLines(food, amount) {
   const v = C.scale(food, amount);
-  return [h('span', { class: 'name' }, food.name), h('span', {}, num(C.fmt1(amount)), food.unit, '　', num(C.isNum(v.kcal) ? C.fmt(v.kcal) : '—'), 'kcal　たんぱく質 ', num(C.isNum(v.protein) ? C.fmt1(v.protein) : '—'), 'g')];
+  return [h('span', { class: 'name' }, food.name), h('span', { class: 'pair' }, h('span', {}, num(C.fmt1(amount)), food.unit, '　たんぱく質 ', num(C.isNum(v.protein) ? C.fmt1(v.protein) : '—'), 'g'), h('span', {}, h('b', { class: 'num' }, C.isNum(v.kcal) ? C.fmt(v.kcal) : '—'), small('kcal')))];
 }
 const chip = r => h('button', { type: 'button', class: 'chip', onclick: () => quickAdd(r) }, h('span', { class: 'name' }, r.food.name),
-  h('span', {}, num(C.fmt1(r.amount)), r.food.unit, '　', num(C.isNum(r.food.kcal) ? C.fmt(C.scale(r.food, r.amount).kcal) : '—'), 'kcal'));
+  h('span', { class: 'pair' }, h('span', {}, num(C.fmt1(r.amount)), r.food.unit), h('span', {}, h('b', { class: 'num' }, C.isNum(r.food.kcal) ? C.fmt(C.scale(r.food, r.amount).kcal) : '—'), small('kcal'))));
 
 /** 同じ時間帯の、前の食事を新しい順に2日分 */
 function pastMeals() {
@@ -236,7 +249,7 @@ function copyBtn({ date, meals }) {
     const slot = ui.slot, day = ui.date;
     const copied = meals.map(m => ({ ...m, id: newId('m'), slot }));
     if (commit(copied.map(meal => ({ type: 'meal', date: day, meal })))) recorded(day, slot, copied);
-  } }, icon('copy'), h('span', {}, h('b', {}, `${dateLabel(date)}の${ui.slot}と同じ`), h('br'), meals.map(m => C.mealText(m, false)).join('・'), '　', num(C.fmt(kcal)), 'kcal'));
+  } }, h('span', { class: 'mark' }, icon('copy')), h('span', {}, h('b', {}, `${dateLabel(date)}の${ui.slot}と同じ`), h('br'), h('span', { class: 'sub' }, meals.map(m => C.mealText(m, false)).join('・'))), h('b', { class: 'num', style: 'font-size:15px' }, C.fmt(kcal), small('kcal')));
 }
 function makeMeal(food, amount, extra = {}) {
   return { id: newId('m'), slot: ui.slot, name: food.name, amount, unit: food.unit, ...C.scale(food, amount), heavy: !!food.heavy, estimated: false, ...(food.id ? { foodId: food.id } : {}), ...extra };
@@ -345,8 +358,8 @@ function openSheet({ mode, food, amount, meal, date = ui.date, fresh = false, me
     sheetHead(edit ? '記録を直す' : mode === 'new' ? '食品を登録して記録' : src.name),
     message && h('p', { class: 'note' }, icon('triangle-alert'), message),
     (edit || mode === 'new' || !src.name) && h('label', { class: 'field' }, '名前', name),
-    h('div', { class: 'stack8' }, h('p', {}, mode === 'new' ? '1食分の量' : '量'), h('div', { class: 'amount' }, iconBtn('minus', '量をへらす', () => step(-1), { style: 'background:var(--soft)' }), amt, unit, iconBtn('plus', '量をふやす', () => step(1), { style: 'background:var(--soft)' }))),
-    h('div', { class: 'fields' }, h('label', {}, 'カロリー（kcal）', field.kcal), h('label', {}, 'たんぱく質（g）', field.protein), h('label', {}, '脂質（g）', field.fat), h('label', {}, '炭水化物（g）', field.carbs)),
+    h('div', { class: 'stack8' }, h('p', { class: 'lab' }, mode === 'new' ? '1食分の量' : '量'), h('div', { class: 'amount' }, iconBtn('minus', '量をへらす', () => step(-1), { class: 'iconBtn fill' }), amt, unit, iconBtn('plus', '量をふやす', () => step(1), { class: 'iconBtn fill' }))),
+    h('div', { class: 'fields' }, h('label', {}, 'カロリー（kcal）', field.kcal), h('label', {}, h('span', { class: 'lab protein' }, h('i', { class: 'dot' }), 'たんぱく質（g）'), field.protein), h('label', {}, h('span', { class: 'lab fat' }, h('i', { class: 'dot' }), '脂質（g）'), field.fat), h('label', {}, h('span', { class: 'lab carbs' }, h('i', { class: 'dot' }), '炭水化物（g）'), field.carbs)),
     err,
     h('div', { class: 'actions' }, edit && h('button', { type: 'button', class: 'danger with', onclick: remove }, icon('trash-2'), '消す'), h('button', { type: 'submit', class: 'cta' }, edit ? '直す' : '記録する')),
     seg('sheetSlot', C.SLOTS, f.slot, v => { f.slot = v; }, '時間帯'),
@@ -384,7 +397,7 @@ async function openScan() {
     e.preventDefault();
     const v = code.value.normalize('NFKC').replace(/\D/g, '');
     if (C.validBarcode(v)) found(v); else state_.textContent = '番号が正しくないようです。8桁か13桁の番号を確かめてください';
-  } }, sheetHead('バーコードを読み取る'), video, state_, h('label', { class: 'field' }, '読み取れないときは番号を入れる', code), h('button', { type: 'submit' }, '番号で探す')));
+  } }, sheetHead('バーコードを読み取る'), video, state_, h('label', { class: 'field' }, '読み取れないときは番号を入れる', code), h('button', { type: 'submit', class: 'cta wide' }, '番号で探す')));
   try { const s = await startScan(video, found); if (alive) stop = s; else s(); }
   catch (e) { if (alive) { video.hidden = true; state_.textContent = e.message; } }
 }
@@ -402,20 +415,27 @@ function weekView() {
   const signed = v => (Math.round(v) === 0 ? 'ちょうど' : [num(C.fmt(Math.abs(v))), `kcal ${v > 0 ? '多い' : '少ない'}`]);
   const heavy = list.reduce((a, x) => a + (x.t.heavy || 0), 0);
   const move = n => go('week', { week: C.addDays(ui.week, n * 7) });
+  const md = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
+  const stat = (k, v, unit, foot) => h('div', { class: 'stat' }, h('p', { class: 'k' }, k), h('p', { class: 'v' }, v, h('small', {}, unit)), foot && h('p', { class: 'f' }, foot));
+  const gap = v => [num(C.fmt(Math.abs(v))), v > 0 ? 'kcal 多い' : 'kcal 少ない'];
+  const goalDay = list.find(x => x.goal != null)?.goal, max = Math.max(goalDay || 0, ...list.map(x => x.t.kcal || 0)) * 1.12;
   return [
-    h('header', { class: 'top' }, iconBtn('chevron-left', '前の週', () => move(-1)), h('h1', {}, ui.week === thisWeek ? '今週' : `${ui.week} の週`), iconBtn('chevron-right', '次の週', () => move(1), { disabled: ui.week >= thisWeek })),
+    h('header', { class: 'top' }, h('h1', {}, ui.week === thisWeek ? '今週' : `${md(days[0])}〜${md(days[6])}`), iconBtn('chevron-left', '前の週', () => move(-1)), iconBtn('chevron-right', '次の週', () => move(1), { disabled: ui.week >= thisWeek })),
     h('div', { id: 'sync' }),
-    h('section', { class: 'card stack8' }, h('h2', {}, '週の合計'),
-      h('p', { class: 'sum' }, h('span', {}, `記録した${known.length}日分`), h('span', { class: 'v' }, about, num(C.fmt(total)), 'kcal')),
-      weekGoal != null && h('p', { class: 'sum' }, h('span', {}, '1週間の目安'), h('span', { class: 'v' }, num(C.fmt(weekGoal)), 'kcal')),
-      weekGoal != null && known.length > 0 && h('p', { class: 'sum' }, h('span', {}, '目安との差'), h('span', { class: 'v' }, signed(total - weekGoal))),
-      known.length > 0 && known.length < 7 && h('p', { class: 'sum' }, h('span', {}, '記録した日だけの差'), h('span', { class: 'v' }, signed(diff))),
-      heavy > 0 && h('p', { class: 'sum' }, h('span', {}, '重い食事'), h('span', { class: 'v' }, num(heavy), `回${lastRules?.heavyPerWeek ? `／${lastRules.heavyPerWeek}回まで` : ''}`))),
-    h('section', { class: 'card' }, h('h2', {}, '日ごと'), h('ul', {}, list.map(({ d, day, t, goal }) => h('li', {}, h('button', { type: 'button', class: 'day', disabled: d > today(), onclick: () => go('today', { date: d }) },
-      h('span', { class: 'row' }, h('span', { class: 'b' }, num(d.slice(5)), `（${C.weekday(d)}）`), t.has ? h('span', { class: 'b' }, t.estimated || t.planned ? '約' : '', num(C.fmt(t.kcal)), 'kcal', t.planned ? '（予定を含む）' : '') : h('span', {}, d > today() ? 'これから' : day?.meals?.length ? 'カロリー未入力' : '未記録')),
-      t.has && h('span', { class: 'row' }, h('span', {}, C.NUTRIENTS.map((n, i) => [i ? '　' : '', n.label[0] === 'た' ? 'た' : n.label[0], ' ', num(t[n.key] == null ? '—' : C.fmt(t[n.key]))]), h('span', { class: 'sub' }, '（g）')), goal != null && h('span', {}, signed(t.kcal - goal))),
-      t.heavy > 0 && h('span', { class: 'tags' }, tag('flame', `重い食事 ${t.heavy}回`)), t.missing.length > 0 && t.has && h('span', { class: 'tags' }, tag('triangle-alert', `${t.missing.join('・')}は含まない`)))))),
-    h('p', { class: 'sub', style: 'margin-top:16px' }, 'た＝たんぱく質、脂＝脂質、炭＝炭水化物')),
+    h('div', { class: 'stats' },
+      stat('週の合計', [known.length && about ? h('small', {}, about) : '', num(C.fmt(total))], 'kcal', `記録した${known.length}日分`),
+      weekGoal != null && stat('1週間の目安', num(C.fmt(weekGoal)), 'kcal', known.length ? h('span', {}, gap(total - weekGoal)) : null),
+      known.length > 0 && stat('記録した日だけの差', num(C.fmt(Math.abs(diff))), 'kcal', Math.round(diff) === 0 ? '枠とちょうど' : `枠より${diff > 0 ? '多い' : '少ない'}`),
+      (known.length > 0 || heavy > 0) && stat('重い食事', num(heavy), '回', lastRules?.heavyPerWeek ? `週${lastRules.heavyPerWeek}回まで` : null)),
+    known.length > 0 && h('section', { class: 'card', 'aria-hidden': 'true' }, h('h2', { class: 'headRow' }, 'カロリー'),
+      h('div', { class: 'plot' }, goalDay && h('b', { style: `bottom:${goalDay / max * 100}%` }), list.map(({ d, t }) => h('div', { class: d === today() ? 'now' : '' }, t.has && [num(C.fmt(t.kcal)), h('i', { style: `height:${t.kcal / max * 100}%` })]))),
+      h('div', { class: 'axis' }, days.map(d => h('span', {}, C.weekday(d)))),
+      goalDay && h('p', { class: 'sub', style: 'font-size:12px' }, '点線は1日の枠 ', num(C.fmt(goalDay)), 'kcal')),
+    h('section', { class: 'section' }, h('h2', {}, '日ごと'), h('ul', { class: 'card list' }, list.map(({ d, day, t, goal }) => h('li', {}, h('button', { type: 'button', class: 'day', disabled: d > today(), onclick: () => go('today', { date: d }) },
+      h('span', { class: 'row' }, h('span', { class: 'b' }, num(md(d)), `（${C.weekday(d)}）`), t.has ? h('span', { class: 'b kcal' }, t.estimated || t.planned ? '約' : '', num(C.fmt(t.kcal)), small(`kcal${t.planned ? '（予定を含む）' : ''}`)) : h('span', { class: 'sub' }, d > today() ? 'これから' : day?.meals?.length ? 'カロリー未入力' : '未記録')),
+      t.has && h('span', { class: 'row' }, h('span', { class: 'mix' }, C.NUTRIENTS.map(n => h('span', { class: n.key }, h('i', { class: 'dot' }), n.label[0], ' ', num(t[n.key] == null ? '—' : C.fmt(t[n.key])), 'g'))), goal != null && h('span', {}, signed(t.kcal - goal))),
+      t.heavy > 0 && h('span', { class: 'tags' }, tag('flame', `重い食事 ${t.heavy}回`)), t.missing.length > 0 && t.has && h('span', { class: 'tags' }, tag('triangle-alert', `${t.missing.join('・')}は含まない`))))))),
+    known.length > 0 && h('p', { class: 'sub' }, 'た＝たんぱく質、脂＝脂質、炭＝炭水化物'),
   ];
 }
 
@@ -434,7 +454,7 @@ function settingsView() {
     sync(true);
   };
   return [
-    h('header', { class: 'top' }, iconBtn('arrow-left', '戻る', () => go('today')), h('h1', {}, '設定'), h('span', { style: 'width:48px' })),
+    h('header', { class: 'top' }, iconBtn('arrow-left', '戻る', () => go('today')), h('h1', {}, '設定')),
     h('div', { id: 'sync' }),
     h('form', { class: 'card stack', onsubmit: save, novalidate: true }, h('h2', {}, 'Cmd とつなぐ'),
       h('p', { class: 'note' }, icon(cmd.connected() && c ? 'cloud-check' : 'cloud-off'), h('span', {}, cmd.connected() && c ? `つながっています。最後に読んだのは ${new Date(c.at).toLocaleString('ja-JP')}` : 'まだつながっていません')),
@@ -451,7 +471,7 @@ function settingsView() {
       r.note && h('p', {}, r.note),
       h('p', { class: 'sub' }, '枠は Cmd の Data/shokuji.json の rules を書きかえると変わります。'),
       (state.data.plannedRules || []).map(p => h('p', {}, `予定：${p.from} から ${p.label}、1日 ${C.goalText(p.kcal, 'kcal')}`)),
-      h('h2', {}, '枠を変えた記録'), h('ul', { class: 'stack8' }, [...(state.data.rulesHistory || [])].reverse().map(x => h('li', {}, h('b', {}, x.date || '日付の記録なし'), h('br'), x.change, h('br'), h('span', { class: 'sub' }, `理由：${x.reason || '記入なし'}`))))),
+      h('h2', {}, '枠を変えた記録'), h('ul', { class: 'history' }, [...(state.data.rulesHistory || [])].reverse().map(x => h('li', {}, h('b', {}, x.date || '日付の記録なし'), h('br'), x.change, h('br'), h('span', { class: 'sub' }, `理由：${x.reason || '記入なし'}`))))),
     h('section', { class: 'card stack8' }, h('h2', {}, 'データの出典'),
       h('p', {}, '食品成分表：日本食品標準成分表（八訂）増補2023年（文部科学省）から引用。可食部100gあたりの値です。'),
       h('p', {}, 'バーコードの商品：', h('a', { href: 'https://world.openfoodfacts.org', rel: 'noopener', target: '_blank' }, 'Open Food Facts'), '（Open Database License）')),

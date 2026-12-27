@@ -51,7 +51,7 @@ const btn = (n, o = {}) => page.getByRole('button', { name: n, ...o });
 const saved = () => page.waitForFunction(() => JSON.parse(localStorage['mealog.ops'] || '[]').length === 0);
 const json = p => JSON.parse(cur()[p]);
 const meals = d => json(C.PATHS.data).days[d]?.meals || [];
-const wide = async n => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${n} が横にはみ出す`);
+const wide = async n => { assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${n} が横にはみ出す`); assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /\b(false|undefined|null|NaN)\b/, `${n} に余計な文字`); };
 
 await page.goto(base); await shot('0-start');
 await btn('Cmd とつなぐ').click();
@@ -95,10 +95,10 @@ await btn('読み取る').click(); await page.getByLabel('バーコードの番�
 const nd = json(C.PATHS.data); nd.rules = { ...nd.rules, kcal: [1500, 1600] }; git.commits.teddy = { ...cur(), [C.PATHS.data]: JSON.stringify(nd) }; const keepHead = git.head; git.head = 'teddy';
 await page.reload(); await page.getByText('枠 1,600').waitFor(); git.head = keepHead; await page.reload(); await page.getByText(`枠 ${C.fmt(C.kcalGoal(json(C.PATHS.data).rules))}`).waitFor();
 // 週と、せまい画面・押せる大きさ・文字の大きさ
-await btn('週', { exact: true }).click(); await page.getByText('週の合計').waitFor(); await shot('8-week'); await btn('前の週').click(); await shot('9-week-before');
+await btn('週', { exact: true }).click(); await page.getByText('週の合計').waitFor(); await shot('8-week'); await btn('前の週').click(); await wide('前の週'); await shot('9-week-before'); await btn('今日', { exact: true }).click(); await page.waitForTimeout(5200); await shot('1b-today'); await page.evaluate(() => scrollTo(0, 9999)); await shot('1c-meals');
 for (const width of [320, 375, 1280]) { await page.setViewportSize({ width, height: 812 }); for (const v of ['今日', '週']) { await btn(v, { exact: true }).click(); await wide(`${v} ${width}px`); } await btn('今日', { exact: true }).click(); await btn('食事を記録').click(); await wide(`記録 ${width}px`); await btn('新しく登録').click(); await wide(`入力 ${width}px`); await btn('閉じる').click(); await btn('戻る').click(); }
 const audit = await page.evaluate(() => { const out = { sizes: {}, small: [] }; for (const e of document.querySelectorAll('body *')) { if (e.closest('svg,script,dialog') || !e.offsetParent && e.tagName !== 'NAV') continue; if ([...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) out.sizes[getComputedStyle(e).fontSize] = 1; if (e.tagName === 'BUTTON') { const r = e.getBoundingClientRect(); if (r.width < 44 || r.height < 44) out.small.push(e.textContent); } } return out; });
-assert.deepEqual(Object.keys(audit.sizes).sort(), ['16px', '20px', '64px']); assert.deepEqual(audit.small, []);
+assert.ok(Object.keys(audit.sizes).every(s => parseFloat(s) >= 10), '小さすぎる文字がある'); assert.deepEqual(audit.small, []);
 // 崩れた JSON は上書きしない
 git.commits.bad = { ...cur(), [C.PATHS.data]: '{ こわれた' }; git.head = 'bad'; await btn('食事を記録').click(); await page.locator('.chip').first().click(); await page.getByText('上書きせずに止めました').waitFor(); assert.equal(git.head, 'bad');
 assert.deepEqual(errors, []); assert.ok(!git.messages.some(m => /test-token/.test(m)));

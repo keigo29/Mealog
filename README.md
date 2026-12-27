@@ -49,6 +49,10 @@
 - 文字：Zen Kaku Gothic New・Roboto Mono（SIL Open Font License）。数字は CP Mono（CPMono_v07）が端末にあればそれを使う
 - アイコン：Lucide（ISC）。バーコードの読み取り：ZXing（Apache License 2.0）
 
+## 見た目
+
+[筋トレメモ](https://github.com/keigo29/kintore-memo) と同じ決まりです。白黒が土台、角はほぼ四角、カードの四すみにかぎ括弧、黒い面にツヤ。色はたんぱく質・脂質・炭水化物と注意だけに使い、`style.css` の先頭の変数にまとめています。
+
 ## 確かめ方
 
 ```bash
