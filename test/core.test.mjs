@@ -89,3 +89,24 @@ test('バーコードの検査数字と Open Food Facts の読み取り', () => 
   const f = C.fromOpenFoodFacts({ product: { product_name: '見本', nutriments: { 'energy-kcal_100g': 200, proteins_100g: 5, fat_100g: 1.25 }, quantity: '500 ml' } }, '1');
   assert.deepEqual([f.serving, f.unit, f.kcal, f.fat, f.carbs], [100, 'ml', 200, 1.3, null]);
 });
+
+test('写真の下書き：食品リスト → 成分表 → AI の順に数字を使う', () => {
+  const photo = { items: [
+    { name: 'ごはん', grams: 100, kcal: 160, protein: 3, fat: 0, carbs: 36, list: 'ご飯', table: '' },
+    { name: '蒸し鶏', grams: 200, kcal: 220, protein: 45, fat: 4, carbs: 0, list: '', table: '若どり むね 皮なし 生' },
+    { name: '唐揚げ', grams: 100, kcal: 300, protein: 20, fat: 20, carbs: 10, list: '', table: '若どり むね 皮なし 生' },
+    { name: '卵', grams: 50, kcal: 71, protein: 6, fat: 5, carbs: null, list: '卵', table: '' }, null, { name: 'x', grams: 0 }] };
+  const foods = [{ id: 'f1', name: 'ご飯', serving: 200, unit: 'g', kcal: 312, protein: 5, fat: 0.6, carbs: 74.2 }, { id: 'f2', name: '卵', serving: 1, unit: '個', kcal: 71 }];
+  const got = C.draftFoods(photo, foods, [['11220', 'にわとり 若どり むね 皮なし 生', 105, 23.3, 1.9, 0.1]]);
+  assert.deepEqual(got.map(x => [x.name, x.kcal, x.basis.split('：')[0]]), [['ご飯', 156, '食品リスト'], ['蒸し鶏', 210, '成分表'], ['唐揚げ', 300, 'AI の見立て'], ['卵', 71, 'AI の見立て']]);
+  assert.equal(got[0].foodId, 'f1');
+});
+test('写真を送り直しても、Ray の下書きは消えない', () => {
+  const s = { data: {}, foods: {}, photos: [{ id: 'photo-1', status: '下書き', items: [1] }] };
+  C.applyOp(s, { type: 'photo', photo: { id: 'photo-1', status: '待ち' } });
+  assert.equal(s.photos[0].status, '下書き');
+  C.applyOp(s, { type: 'photo-again', id: 'photo-1' });
+  assert.deepEqual(s.photos, [{ id: 'photo-1', status: '待ち' }]);
+  C.applyOp(s, { type: 'photo-del', id: 'photo-1' });
+  assert.equal(s.photos.length, 0);
+});

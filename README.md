@@ -13,6 +13,7 @@
 | `Data/shokuji.json` | 正のデータ。枠（`rules`）、枠を変えた記録（`rulesHistory`）、日ごとの食事（`days`） |
 | `Data/shokuji-foods.json` | 食品リスト |
 | `Data/shokuji-sync.json` | 食事ログを最後に書いたときの行。手で直さない |
+| `Data/shokuji-photos/` | 送った写真（`<id>.jpg`）と、Ray の下書き（`<id>.json`）。記録するか捨てると消える |
 | `Notes/食事ログ.md` | 読むための表。保存のたびに、表と「目安」の行だけを作り直す（ほかの文章は残す） |
 
 保存は、上のファイルを1つのコミットにまとめます。ほかの更新と重なったら、読み直して当て直します。
@@ -33,6 +34,16 @@
 - `status`：`予定`・`未記録`・`なし`。書かなければ食べた分。この3つは合計に入れない
 - 分からない数字は `null`。`estimated: true` は推定
 - `base`（なくてよい）：内訳が分からない分の合計。`{ "kcal", "protein", "estimated", "planned", "note" }`。食事ごとの数字はこれに足す
+
+### 写真から下書きを作る
+
+1. アプリの「写真」で撮るか選ぶ。長い辺を 1024px に縮めて送る（撮った場所などの情報は残らない）
+2. [Ray](https://github.com/keigo29/actionwithvoice)（サーバー、`desk/ray/mealphoto.py`）が Codex に写真を見せ、同じ `.json` に `items` を書いて `status` を「下書き」にする
+3. アプリで量を直し、「記録する」を押すと「推定」として記録になる。押すまでは合計に入らない
+
+`status` は `待ち`・`下書き`・`失敗`（理由は `error`）。`items` は `{ name, grams, kcal, protein, fat, carbs, list, table }` で、数字はその量全部の値。アプリは、自分の食品リスト（`list`）→ 成分表（`table`）→ AI の見立て、の順に数字を選び、どれを使ったかを画面に出す。
+
+写真は OpenAI（Codex）に送られる。Cmd から消した写真も、Git の履歴には残る。
 
 ### 枠を変える
 

@@ -1,7 +1,7 @@
 // アプリの部品だけを入れておく（Cmd と Open Food Facts の答えは入れない）
 const PREFIX = 'mealog-';
-const CACHE = `${PREFIX}v1`;
-const SHELL = ['./', 'index.html', 'style.css', 'js/app.js', 'js/core.js', 'js/cmd.js', 'js/scan.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
+const CACHE = `${PREFIX}v2`;
+const SHELL = ['./', 'index.html', 'style.css', 'js/app.js', 'js/core.js', 'js/cmd.js', 'js/scan.js', 'js/photo.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
   'data/seibun.json', 'vendor/zxing.min.js',
   ...[400, 700].flatMap(w => [`fonts/zen-kaku-gothic-new-japanese-${w}-normal.woff2`, `fonts/zen-kaku-gothic-new-latin-${w}-normal.woff2`, `fonts/roboto-mono-latin-${w}-normal.woff2`])];
 
