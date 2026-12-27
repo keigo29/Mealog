@@ -6,6 +6,9 @@ export const PATHS = {
   sync: 'Data/shokuji-sync.json',
   log: 'Notes/食事ログ.md',
 };
+/** 写真と、Ray が書く下書き。1枚につき <id>.jpg と <id>.json */
+export const PHOTOS = 'Data/shokuji-photos';
+export const WAITING = '待ち', DRAFT = '下書き';
 export const SLOTS = ['朝', '昼', '間食', '夜', '夜食'];
 export const NUTRIENTS = [
   { key: 'protein', label: 'たんぱく質' },
@@ -296,6 +299,14 @@ export function applyOp(state, op) {
     if (i >= 0) foods.foods[i] = op.food; else foods.foods.push(op.food);
   } else if (op.type === 'food-del') {
     foods.foods = foods.foods.filter(f => f.id !== op.id);
+  } else if (op.type === 'photo') {
+    // もうあるものは上書きしない（送り直しのとき、Ray の下書きを消さないように）
+    state.photos ||= [];
+    if (!state.photos.some(p => p.id === op.photo.id)) state.photos.push(op.photo);
+  } else if (op.type === 'photo-del') {
+    state.photos = (state.photos || []).filter(p => p.id !== op.id);
+  } else if (op.type === 'photo-again') {
+    state.photos = (state.photos || []).map(p => { if (p.id !== op.id || p.status === WAITING) return p; const { error, items, comment, by, analyzedAt, ...rest } = p; return { ...rest, status: WAITING }; });
   }
   return state;
 }
@@ -348,6 +359,20 @@ export function searchTable(table, query, limit = 40) {
   return out.sort((a, b) => (norm(b[1]).includes(q) - norm(a[1]).includes(q)) || a[1].length - b[1].length).slice(0, limit);
 }
 export const fromTable = f => ({ name: f[1], serving: 100, unit: 'g', kcal: f[2], protein: f[3], fat: f[4], carbs: f[5], source: `成分表 ${f[0]}` });
+
+/** 写真の下書き → 食品の形。数字は、自分の食品リスト → 成分表 → AI の見立て の順に使う。
+    成分表は、AI の見立てと 100g あたりのカロリーが大きく違うときは、別の食べ物とみなして使わない */
+export function draftFoods(photo, foods, table) {
+  return (photo.items || []).filter(x => x && x.name && x.grams > 0).map(x => {
+    const ai = { name: String(x.name), serving: x.grams, unit: 'g', kcal: isNum(x.kcal) ? x.kcal : null, protein: isNum(x.protein) ? x.protein : null, fat: isNum(x.fat) ? x.fat : null, carbs: isNum(x.carbs) ? x.carbs : null };
+    const mine = x.list && foods.find(f => norm(f.name) === norm(x.list) && /^(g|グラム)$/i.test(f.unit) && f.serving > 0 && isNum(f.kcal));
+    if (mine) return { ...ai, ...scale(mine, x.grams), name: mine.name, foodId: mine.id, basis: '食品リスト' };
+    const per = ai.kcal == null ? null : ai.kcal / x.grams * 100;
+    const hit = x.table && per != null && searchTable(table, x.table, 10).find(f => isNum(f[2]) && Math.abs(f[2] - per) <= Math.max(15, per * 0.35));
+    if (hit) return { ...ai, ...scale(fromTable(hit), x.grams), basis: `成分表：${hit[1]}` };
+    return { ...ai, basis: 'AI の見立て' };
+  });
+}
 
 /** Open Food Facts の答え → 食品。1食分の表示がそろっていればそれを、無ければ 100g あたりを使う */
 export function fromOpenFoodFacts(json, barcode) {

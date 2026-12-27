@@ -184,6 +184,20 @@ input::placeholder { color: var(--sub); opacity: 1; }
 .actions .cta { flex: 1; }
 .camera { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 2px; background: var(--accent); display: block; }
 
+/* 写真 */
+.day.shot { display: flex; align-items: center; gap: 12px; }
+.shot .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.shot .sub, .draftHead .sub { display: block; }
+.thumb { width: 48px; height: 48px; flex: none; object-fit: cover; border-radius: 2px; background: var(--soft); font-size: 10px; }
+.camera.low { aspect-ratio: 2 / 1; }
+.drafts li { padding: 12px 0; border-top: 1px solid var(--line); }
+.drafts li:last-child { border-bottom: 1px solid var(--line); }
+.draftHead { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+.draftHead .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.drafts .amount input.num { flex: 0 1 88px; font-size: 18px; }
+.draftKcal { flex: 1; text-align: right; white-space: nowrap; }
+.draftKcal b { font-size: 18px; }
+
 /* 週 */
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 24px; }
 .stat { background: var(--card); border-radius: 2px; padding: 12px 14px; min-width: 0; }

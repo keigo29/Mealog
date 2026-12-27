@@ -1,6 +1,7 @@
 import * as C from './core.js';
 import * as cmd from './cmd.js';
 import { startScan, lookupBarcode } from './scan.js';
+import { pickPhoto, putPhoto, shrink, sweepPhotos } from './photo.js';
 
 // ---- 画面を組み立てる小さな道具（人の書いた文字は必ず textContent で入れる）----
 const $ = s => document.querySelector(s);
@@ -31,7 +32,7 @@ const today = () => C.iso(new Date());
 const ui = { view: 'today', date: today(), week: C.mondayOf(today()), slot: '朝', query: '', known: today(), sync: { busy: false, error: '' } };
 let state = cmd.currentState();
 let table = null; // 食品成分表
-const tableReady = fetch('data/seibun.json').then(r => { if (!r.ok) throw new Error(); return r.json(); }).then(j => { table = j; if (ui.view === 'record') drawResults(); }).catch(() => { table = { foods: [], failed: true }; });
+const tableReady = fetch('data/seibun.json').then(r => { if (!r.ok) throw new Error(); return r.json(); }).then(j => { table = j; if (ui.view === 'record') drawResults(); else if (state.photos.length && !$('#sheet').open) draw(); }).catch(() => { table = { foods: [], failed: true }; });
 
 const slotNow = () => { const t = new Date().getHours() + new Date().getMinutes() / 60; return t < 10.5 ? '朝' : t < 15 ? '昼' : t < 17.5 ? '間食' : t < 22 ? '夜' : '夜食'; };
 const slotName = s => ({ 朝: '朝ごはん', 昼: '昼ごはん', 夜: '夜ごはん' }[s] || s || '食事');
@@ -53,23 +54,33 @@ async function sync(manual = false) {
   if (ui.sync.busy) { again = true; return; }
   ui.sync = { busy: true, error: '' };
   drawSync();
+  const before = JSON.stringify(state);
+  let failed = false;
   try {
     const r = await cmd.syncCmd(today());
     ui.sync = { busy: false, error: '' };
     if (r.imported.length && !r.saved) toast(`食事ログに書き足された分（${r.imported.join('・')}）を取り込みました`);
     else if (manual) toast('Cmd とそろえました');
   } catch (e) {
+    failed = true;
     ui.sync = { busy: false, error: e.message };
     if (manual) toast(e.message);
   }
   state = cmd.currentState();
   // 入力中の画面は作り直さない
-  if (ui.view !== 'record' && !$('#sheet').open) draw(); else drawSync();
+  if (ui.view !== 'record' && !$('#sheet').open && (failed || manual || JSON.stringify(state) !== before)) draw(); else drawSync();
+  watchPhotos();
   if (again) { again = false; sync(); }
+}
+/** Ray が写真を見ている間は、画面を開いていれば30秒ごとに結果を見に行く */
+let photoTimer;
+function watchPhotos() {
+  clearTimeout(photoTimer);
+  if (state.photos.some(p => p.status === C.WAITING)) photoTimer = setTimeout(() => { if (document.visibilityState === 'visible') sync(); }, 30000);
 }
 function syncStatus() {
   // 食品の登録は記録と一緒に送るので、件数は食事で数える
-  const ops = cmd.getOps(), n = ops.filter(o => o.type.startsWith('meal')).length || ops.length;
+  const ops = cmd.getOps(), n = ops.filter(o => o.type.startsWith('meal') || o.type === 'photo').length || ops.length;
   if (!cmd.connected()) return n ? { icon: 'cloud-off', text: `この端末だけに保存中 ${n}件` } : null;
   if (ui.sync.error) return { icon: 'cloud-off', text: n ? `未保存 ${n}件。${ui.sync.error}` : ui.sync.error, retry: true };
   if (n) return { icon: 'refresh-cw', text: `Cmd に保存しています ${n}件` };
@@ -116,8 +127,11 @@ function todayView() {
     h('header', { class: 'top' }, h('span', { class: 'logo' }, icon('utensils')), h('h1', {}, '食事記録'), iconBtn('settings', '設定', () => go('settings'))),
     h('div', { id: 'sync' }),
     weekStrip(),
+    photosCard(),
     leftCard(),
-    h('button', { type: 'button', class: 'cta wide with', style: 'margin-bottom:24px', onclick: () => openRecord(ui.date) }, icon('plus'), '食事を記録'),
+    h('div', { class: 'actions', style: 'margin-bottom:24px' },
+      h('button', { type: 'button', class: 'cta with', onclick: () => openRecord(ui.date) }, icon('plus'), '食事を記録'),
+      h('button', { type: 'button', class: 'with', style: 'background:var(--card)', onclick: () => takePhoto() }, icon('camera'), '写真')),
     mealsCard(),
   ];
 }
@@ -258,11 +272,11 @@ function quickAdd(r) {
   const meal = makeMeal(r.food, r.amount);
   if (commit([{ type: 'meal', date: ui.date, meal }])) recorded(ui.date, meal.slot, [meal]);
 }
-function recorded(date, slot, meals) {
+function recorded(date, slot, meals, undo = []) {
   go('today', { date });
   toast(`${slotName(slot)}を記録しました`, [
     meals.length === 1 && { label: '量を変える', run: () => { const m = dayOf(date)?.meals.find(x => x.id === meals[0].id); if (m) openSheet({ mode: 'edit', date, meal: m }); } },
-    { label: '元に戻す', run: () => { if (commit(meals.map(m => ({ type: 'meal-del', date, id: m.id })))) { draw(); toast('記録を取り消しました'); } } },
+    { label: '元に戻す', run: () => { if (commit([...meals.map(m => ({ type: 'meal-del', date, id: m.id })), ...undo])) { draw(); toast('記録を取り消しました'); } } },
   ].filter(Boolean));
 }
 
@@ -368,6 +382,92 @@ function openSheet({ mode, food, amount, meal, date = ui.date, fresh = false, me
     h('label', { class: 'field' }, 'メモ', memo),
     src.source && h('p', { class: 'sub' }, `出典：${src.source}${src.barcode ? `（${src.barcode}）` : ''}`),
     !edit && src.id && h('button', { type: 'button', class: 'danger with', onclick: removeFood }, icon('trash-2'), '食品リストから消す')));
+}
+
+// ---- 写真 ------------------------------------------------------------------
+/** 写真を出す img。端末に無ければ Cmd から取る */
+function photoImg(id, cls) {
+  const img = h('img', { class: cls, alt: '食事の写真' });
+  cmd.photoBlob(id).then(b => { img.onload = img.onerror = () => URL.revokeObjectURL(img.src); img.src = URL.createObjectURL(b); }).catch(() => { img.alt = '写真を読み込めませんでした'; });
+  return img;
+}
+const draftOf = p => C.draftFoods(p, state.foods.foods || [], table?.foods || []);
+const sumKcal = list => list.reduce((a, x) => a + (x.kcal || 0), 0);
+function photosCard() {
+  if (!state.photos.length) return null;
+  const line = p => (p.status === C.DRAFT ? ['下書きができました。', num(`約${C.fmt(sumKcal(draftOf(p)))}`), 'kcal'] : p.status === C.WAITING ? 'Ray が見るのを待っています' : p.error || '読み取れませんでした');
+  return h('section', { class: 'section' }, h('h2', {}, '写真'), h('ul', { class: 'card list' }, state.photos.map(p => h('li', {},
+    h('button', { type: 'button', class: 'day shot', onclick: () => openPhoto(p) }, photoImg(p.id, 'thumb'),
+      h('span', { class: 'name' }, h('b', {}, `${dateLabel(p.date)}の${p.slot || '食事'}`), h('span', { class: 'sub' }, line(p))), icon('chevron-right'))))));
+}
+async function takePhoto() {
+  if (!cmd.connected()) { toast('写真は、Cmd とつないでから使えます', [{ label: '設定を開く', run: () => go('settings') }]); return; }
+  const file = await pickPhoto();
+  if (!file) return;
+  let blob;
+  try { blob = await shrink(file); } catch { toast('この写真は開けませんでした。別の写真で試してください'); return; }
+  const date = ui.date, f = { slot: date === today() ? slotNow() : '昼' }, url = URL.createObjectURL(blob);
+  const note = h('input', { type: 'text', maxlength: '200', autocomplete: 'off', placeholder: '例：ご飯は大盛り、半分残した' });
+  closeHook = () => URL.revokeObjectURL(url);
+  showSheet(h('form', { class: 'stack', novalidate: true, onsubmit: async e => {
+    e.preventDefault();
+    const photo = { version: 1, id: newId('photo'), date, slot: f.slot, at: new Date().toISOString(), note: note.value.trim(), status: C.WAITING };
+    try { await putPhoto(photo.id, blob); } catch { toast('端末の空きが足りず、写真を置けませんでした'); return; }
+    if (!commit([{ type: 'photo', photo }])) return;
+    closeSheet();
+    toast('写真を送ります。下書きができたら、ここに出ます');
+  } }, sheetHead(`${dateLabel(date)}の食事の写真`), h('img', { class: 'camera', src: url, alt: '選んだ写真' }),
+  seg('photoSlot', C.SLOTS, f.slot, v => { f.slot = v; }, '時間帯'), h('label', { class: 'field' }, 'ひとこと（なくてもよい）', note),
+  h('button', { type: 'submit', class: 'cta wide' }, '写真を送る'),
+  h('p', { class: 'sub' }, '写真は Cmd に保存し、Ray が OpenAI の Codex に見せて栄養を見積もります。記録になるのは、あとで下書きを確かめたときです。')));
+}
+function openPhoto(p) {
+  const restore = [{ type: 'photo', photo: p }];
+  const drop = h('button', { type: 'button', class: 'danger with', onclick: () => {
+    if (!commit([{ type: 'photo-del', id: p.id }])) return;
+    closeSheet();
+    toast('写真を捨てました', [{ label: '元に戻す', run: () => { if (commit(restore)) draw(); } }]);
+  } }, icon('trash-2'), '捨てる');
+  const head = sheetHead(`${dateLabel(p.date)}の${p.slot || '食事'}の写真`), img = photoImg(p.id, `camera${p.status === C.DRAFT ? ' low' : ''}`);
+  if (p.status !== C.DRAFT) {
+    const waiting = p.status === C.WAITING;
+    showSheet(h('div', { class: 'stack' }, head, img, p.note && h('p', {}, `ひとこと：${p.note}`),
+      h('p', { class: 'note' }, icon(waiting ? 'refresh-cw' : 'triangle-alert'), h('span', {}, waiting ? 'Mac で Ray が動いている間に、順番に見ます。アプリは閉じてかまいません。' : p.error || '読み取れませんでした')),
+      h('div', { class: 'actions' }, drop, !waiting && h('button', { type: 'button', class: 'cta', onclick: () => { if (commit([{ type: 'photo-again', id: p.id }])) closeSheet(); } }, 'もう一度見てもらう')),
+      h('button', { type: 'button', class: 'wide', onclick: () => { closeSheet(); openRecord(p.date, p.slot); } }, '手で記録する')));
+    return;
+  }
+  const f = { slot: C.SLOTS.includes(p.slot) ? p.slot : '昼' };
+  let rows = draftOf(p).map(food => ({ food, amount: food.serving }));
+  const list = h('ul', { class: 'drafts' }), total = h('p', { class: 'sum' }), save = h('button', { type: 'button', class: 'cta', onclick: record }, '記録する');
+  const now = r => C.scale(r.food, r.amount);
+  function redraw() {
+    const all = rows.map(now), g = k => C.fmt(all.reduce((a, v) => a + (v[k] || 0), 0));
+    total.replaceChildren(h('span', { class: 'sub' }, 'た ', num(g('protein')), 'g　脂 ', num(g('fat')), 'g　炭 ', num(g('carbs')), 'g'), h('b', {}, '約', num(g('kcal')), small('kcal')));
+    save.disabled = !rows.length || rows.some(r => !(r.amount > 0));
+  }
+  function row(r) {
+    const kcal = h('b', { class: 'num' });
+    const show = () => { const v = now(r).kcal; kcal.textContent = C.isNum(v) ? C.fmt(v) : '—'; redraw(); };
+    const amt = h('input', { type: 'text', inputmode: 'decimal', class: 'num', value: String(r.amount), 'aria-label': `${r.food.name}の量（g）`, oninput: () => { r.amount = C.toNum(amt.value) || 0; show(); } });
+    const step = d => { r.amount = C.round1(Math.max(0, r.amount + d * (r.amount >= 100 ? 50 : 10))); amt.value = r.amount; show(); };
+    const li = h('li', {}, h('div', { class: 'draftHead' }, h('span', { class: 'name' }, h('b', {}, r.food.name), h('span', { class: 'sub' }, r.food.basis)),
+      iconBtn('x', `${r.food.name}を外す`, () => { rows = rows.filter(x => x !== r); li.remove(); redraw(); }, { class: 'iconBtn fill' })),
+    h('div', { class: 'amount' }, iconBtn('minus', `${r.food.name}をへらす`, () => step(-1), { class: 'iconBtn fill' }), amt, h('span', {}, 'g'), iconBtn('plus', `${r.food.name}をふやす`, () => step(1), { class: 'iconBtn fill' }), h('span', { class: 'draftKcal' }, kcal, small('kcal'))));
+    show();
+    return li;
+  }
+  function record() {
+    const meals = rows.map(r => ({ id: newId('m'), slot: f.slot, name: r.food.name, amount: r.amount, unit: 'g', ...now(r), heavy: false, estimated: true, ...(r.food.foodId ? { foodId: r.food.foodId } : {}) }));
+    if (!commit([...meals.map(meal => ({ type: 'meal', date: p.date, meal })), { type: 'photo-del', id: p.id }])) return;
+    closeSheet();
+    recorded(p.date, f.slot, meals, restore);
+  }
+  list.append(...rows.map(row));
+  redraw();
+  showSheet(h('div', { class: 'stack' }, head, img, p.comment && h('p', { class: 'note' }, icon('triangle-alert'), h('span', {}, p.comment)),
+    list, total, seg('draftSlot', C.SLOTS, f.slot, v => { f.slot = v; }, '時間帯'), h('div', { class: 'actions' }, drop, save),
+    h('p', { class: 'sub' }, '写真からの見積もりなので、「推定」として記録します。量を直すと、数字も変わります。')));
 }
 
 // ---- バーコード -------------------------------------------------------------
@@ -481,6 +581,7 @@ function settingsView() {
 // ---- はじめる ---------------------------------------------------------------
 draw();
 sync();
+sweepPhotos(new Set([...state.photos.map(p => p.id), ...cmd.getOps().filter(o => o.type === 'photo').map(o => o.photo.id)])).catch(() => {});
 addEventListener('online', () => sync());
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
