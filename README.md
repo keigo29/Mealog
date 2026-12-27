@@ -38,7 +38,7 @@
 ### 写真から下書きを作る
 
 1. アプリの「写真」で撮るか選ぶ。長い辺を 1024px に縮めて送る（撮った場所などの情報は残らない）
-2. [Ray](https://github.com/keigo29/actionwithvoice)（サーバー、`desk/ray/mealphoto.py`）が Codex に写真を見せ、同じ `.json` に `items` を書いて `status` を「下書き」にする
+2. [Ray](https://github.com/keigo29/actionwithvoice)（サーバー、`desk/ray/mealphoto.py`）が Codex に写真を見せ、同じ `.json` に食材ごとの `items` を書いて `status` を「下書き」にする
 3. アプリで量を直し、「記録する」を押すと「推定」として記録になる。押すまでは合計に入らない
 
 `status` は `待ち`・`下書き`・`失敗`（理由は `error`）。`items` は `{ name, grams, kcal, protein, fat, carbs, list, table }` で、数字はその量全部の値。アプリは、自分の食品リスト（`list`）→ 成分表（`table`）→ AI の見立て、の順に数字を選び、どれを使ったかを画面に出す。

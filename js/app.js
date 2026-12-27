@@ -450,7 +450,7 @@ function openPhoto(p) {
     const kcal = h('b', { class: 'num' });
     const show = () => { const v = now(r).kcal; kcal.textContent = C.isNum(v) ? C.fmt(v) : '—'; redraw(); };
     const amt = h('input', { type: 'text', inputmode: 'decimal', class: 'num', value: String(r.amount), 'aria-label': `${r.food.name}の量（g）`, oninput: () => { r.amount = C.toNum(amt.value) || 0; show(); } });
-    const step = d => { r.amount = C.round1(Math.max(0, r.amount + d * (r.amount >= 100 ? 50 : 10))); amt.value = r.amount; show(); };
+    const step = d => { r.amount = C.round1(Math.max(0, r.amount + d * (r.amount >= 100 ? 50 : r.amount >= 30 ? 10 : r.amount >= 10 ? 5 : 1))); amt.value = r.amount; show(); };
     const li = h('li', {}, h('div', { class: 'draftHead' }, h('span', { class: 'name' }, h('b', {}, r.food.name), h('span', { class: 'sub' }, r.food.basis)),
       iconBtn('x', `${r.food.name}を外す`, () => { rows = rows.filter(x => x !== r); li.remove(); redraw(); }, { class: 'iconBtn fill' })),
     h('div', { class: 'amount' }, iconBtn('minus', `${r.food.name}をへらす`, () => step(-1), { class: 'iconBtn fill' }), amt, h('span', {}, 'g'), iconBtn('plus', `${r.food.name}をふやす`, () => step(1), { class: 'iconBtn fill' }), h('span', { class: 'draftKcal' }, kcal, small('kcal'))));
@@ -467,6 +467,7 @@ function openPhoto(p) {
   redraw();
   showSheet(h('div', { class: 'stack' }, head, img, p.comment && h('p', { class: 'note' }, icon('triangle-alert'), h('span', {}, p.comment)),
     list, total, seg('draftSlot', C.SLOTS, f.slot, v => { f.slot = v; }, '時間帯'), h('div', { class: 'actions' }, drop, save),
+    h('button', { type: 'button', class: 'wide', onclick: () => { if (commit([{ type: 'photo-again', id: p.id }])) { closeSheet(); draw(); } } }, 'もう一度見てもらう'),
     h('p', { class: 'sub' }, '写真からの見積もりなので、「推定」として記録します。量を直すと、数字も変わります。')));
 }
 
