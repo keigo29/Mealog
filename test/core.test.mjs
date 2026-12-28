@@ -110,3 +110,13 @@ test('写真を送り直しても、Ray の下書きは消えない', () => {
   C.applyOp(s, { type: 'photo-del', id: 'photo-1' });
   assert.equal(s.photos.length, 0);
 });
+
+test('外食：店と商品で探せて、1食の食品になる', () => {
+  const shops = C.shopTable({ foods: [['見本店', '見本バーガー', 250, 12, 9.5, 30], ['見本店', '牛めし（並盛）', 600, 20, 25, 80], ['見本店', '数字なし', null], 'x'] });
+  assert.equal(shops.length, 2);
+  assert.deepEqual(C.searchTable(shops, '見本 バーガー').map(f => f[1]), ['見本店 見本バーガー']);
+  assert.deepEqual(C.searchTable(shops, '牛丼 並').map(f => f[1]), ['見本店 牛めし（並盛）']);
+  const food = C.fromShop(shops[0], '2026-01-01');
+  assert.deepEqual([food.name, food.unit, food.source, C.scale(food, 2).kcal], ['見本店 見本バーガー', '食', '見本店公式 2026-01-01', 500]);
+  assert.deepEqual(C.shopTable(null), []);
+});

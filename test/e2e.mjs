@@ -17,7 +17,7 @@ const y = C.addDays(C.iso(new Date()), -1), t = C.iso(new Date());
 const data0 = { version: 1, rules, rulesHistory: [{ date: '2026-01-05', change: 'はじめ', reason: '見本', rules }], days: { [y]: { meals: C.SLOTS.slice(0, 2).map((slot, i) => ({ id: `s${i}`, slot, name: 'ご飯', amount: 200, unit: 'g', kcal: 312, protein: 5, fat: 0.6, carbs: 74.2, foodId: 'f1', heavy: false, estimated: false })) } } };
 const files = seed ? Object.fromEntries(Object.values(C.PATHS).map(p => [p, fs.readFileSync(path.join(seed, p), 'utf8')])) : {
   [C.PATHS.data]: JSON.stringify(data0), [C.PATHS.foods]: JSON.stringify({ version: 1, foods: [{ id: 'f1', name: 'ご飯', serving: 200, unit: 'g', kcal: 312, protein: 5, fat: 0.6, carbs: 74.2 }] }), [C.PATHS.log]: C.renderLog(null, data0, t) };
-const git = { head: 'c0', n: 0, commits: { c0: files }, trees: {}, messages: [], blobs: {}, jpg: 0, race: null, down: false };
+const git = { head: 'c0', n: 0, commits: { c0: files }, trees: {}, messages: [], blobs: {}, jpg: 0, shops: 0, race: null, down: false };
 const cur = () => git.commits[git.head];
 async function github(route) {
   const q = route.request(), u = new URL(q.url()), p = decodeURIComponent(u.pathname).replace('/repos/keigo29/Cmd/', '');
@@ -26,9 +26,10 @@ async function github(route) {
   if (git.down) return route.abort();
   if (q.headers().authorization !== 'Bearer test-token') return ok({}, 401);
   if (p.startsWith('git/ref/')) return ok({ object: { sha: git.head } });
+  if (p === 'contents/Data') { git.shops++; return ok(cur()[C.GAISHOKU] ? [{ path: C.GAISHOKU, sha: `g${cur()[C.GAISHOKU].length}` }] : []); }
   if (p === `contents/${C.PHOTOS}`) { const l = Object.keys(git.commits[u.searchParams.get('ref')]).filter(x => x.startsWith(`${C.PHOTOS}/`)); return l.length ? ok(l.map(path => ({ path }))) : ok({}, 404); }
   if (p.endsWith('.jpg')) { git.jpg++; return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, body: Buffer.from(cur()[p.slice(9)], 'base64') }); }
-  if (p.startsWith('contents/')) { const f = git.commits[u.searchParams.get('ref')][p.slice(9)]; return f == null ? ok({}, 404) : ok(f); }
+  if (p.startsWith('contents/')) { const f = (git.commits[u.searchParams.get('ref')] || cur())[p.slice(9)]; return f == null ? ok({}, 404) : ok(f); }
   if (p.startsWith('git/commits/')) return ok({ tree: { sha: `t-${p.slice(12)}` } });
   const b = q.postDataJSON();
   if (p === 'git/blobs') { assert.equal(b.encoding, 'base64'); const id = `b${++git.n}`; git.blobs[id] = b.content; return ok({ sha: id }, 201); }
@@ -97,6 +98,12 @@ await btn('読み取る').click(); await page.getByLabel('バーコードの番�
 // JSON だけ書きかえると枠が変わる
 const nd = json(C.PATHS.data); nd.rules = { ...nd.rules, kcal: [1500, 1600] }; git.commits.teddy = { ...cur(), [C.PATHS.data]: JSON.stringify(nd) }; const keepHead = git.head; git.head = 'teddy';
 await page.reload(); await page.getByText('枠 1,600').waitFor(); git.head = keepHead; await page.reload(); await page.getByText(`枠 ${C.fmt(C.kcalGoal(json(C.PATHS.data).rules))}`).waitFor();
+// 外食：Cmd の控えを読み、圏外でも探せる。見つからない言葉は登録へ
+git.commits.shop = { ...cur(), [C.GAISHOKU]: JSON.stringify({ date: '2026-01-01', foods: [['見本店', '見本バーガー', 250, 12, 9.5, 30], ...Array.from({ length: 40 }, (_, i) => ['見本店', `見本丼（${i}）`, 500 + i, 20, 15, 70])] }) }; git.commits.shop.parent = git.head; git.head = 'shop';
+await page.reload(); await page.waitForFunction(() => localStorage.getItem('mealog.gaishoku')); await page.waitForTimeout(100); git.down = true; await page.reload();
+await btn('食事を記録').click(); await page.getByLabel('食品を探す').fill('見本丼'); await page.getByText('ほかに10件あります').waitFor(); await page.getByLabel('食品を探す').fill('見本バーガー'); await page.getByText('2026-01-01 時点').waitFor(); await shot('d-shop'); await wide('外食');
+git.down = false; before = meals(t).length; await page.locator('.pick', { hasText: '見本店 見本バーガー' }).click(); await btn('量をふやす').click(); await shot('e-shop-sheet'); await page.locator('.sheet button[type=submit], .sheet .cta').first().click(); await saved();
+assert.equal(meals(t).length, before + 1); assert.deepEqual([meals(t).at(-1).name, meals(t).at(-1).kcal, meals(t).at(-1).unit], ['見本店 見本バーガー', 500, '食']); assert.ok(cur()[C.GAISHOKU], '外食のファイルは残る');
 // 写真：圏外で送る → つながったら届く → Ray が下書き → 確かめて記録 → 元に戻す → もう一度記録
 const pic = Buffer.from(await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 2000; c.height = 1500; const g = c.getContext('2d'); g.fillStyle = '#c96'; g.fillRect(0, 0, 2000, 1500); g.fillStyle = '#fff'; g.beginPath(); g.arc(1000, 750, 500, 0, 7); g.fill(); return c.toDataURL('image/png').split(',')[1]; }), 'base64');
 const jobs = () => Object.keys(cur()).filter(x => x.startsWith(`${C.PHOTOS}/`));

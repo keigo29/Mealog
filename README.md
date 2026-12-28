@@ -12,6 +12,7 @@
 |---|---|
 | `Data/shokuji.json` | 正のデータ。枠（`rules`）、枠を変えた記録（`rulesHistory`）、日ごとの食事（`days`） |
 | `Data/shokuji-foods.json` | 食品リスト |
+| `Data/shokuji-gaishoku.json` | 外食の栄養（各店の公式の数字）。アプリは読むだけ |
 | `Data/shokuji-sync.json` | 食事ログを最後に書いたときの行。手で直さない |
 | `Data/shokuji-photos/` | 送った写真（`<id>.jpg`）と、Ray の下書き（`<id>.json`）。記録するか捨てると消える |
 | `Notes/食事ログ.md` | 読むための表。保存のたびに、表と「目安」の行だけを作り直す（ほかの文章は残す） |
@@ -44,6 +45,14 @@
 `status` は `待ち`・`下書き`・`失敗`（理由は `error`）。`items` は `{ name, grams, kcal, protein, fat, carbs, list, table }` で、数字はその量全部の値。アプリは、自分の食品リスト（`list`）→ 成分表（`table`）→ AI の見立て、の順に数字を選び、どれを使ったかを画面に出す。
 
 写真は OpenAI（Codex）に送られる。Cmd から消した写真も、Git の履歴には残る。
+
+### 外食の栄養を新しくする
+
+マクドナルド・モスバーガー・すき家・吉野家・松屋の、公式の栄養情報を読んで作る。各店のサイトの内容は複製して配れないので、**できたファイルはこの公開リポジトリに入れない**。Cmd に置くと、アプリが次に開いたときに読む。
+
+```bash
+pip install pdfplumber && python3 tools/build-gaishoku.py ../Cmd/Data/shokuji-gaishoku.json
+```
 
 ### 枠を変える
 

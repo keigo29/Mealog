@@ -1,8 +1,8 @@
 // Cmd（GitHub の非公開リポジトリ）と読み書きする。トークンは端末の localStorage だけに置く
 import { getPhoto, putPhoto, toBase64 } from './photo.js';
-import { PATHS, PHOTOS, applyOp, fillRulesHistory, importLog, renderLog, syncRows } from './core.js';
+import { GAISHOKU, PATHS, PHOTOS, applyOp, fillRulesHistory, importLog, renderLog, syncRows } from './core.js';
 
-const LS = { settings: 'mealog.settings', cache: 'mealog.cache', ops: 'mealog.ops' };
+const LS = { settings: 'mealog.settings', cache: 'mealog.cache', ops: 'mealog.ops', shops: 'mealog.gaishoku' };
 const DEFAULTS = { token: '', repo: 'keigo29/Cmd', branch: 'main' };
 
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
@@ -14,7 +14,7 @@ export const getOps = () => read(LS.ops, []);
 export const getCache = () => read(LS.cache, null);
 export const connected = () => !!getSettings().token;
 /** 端末から、トークンと Cmd の控えを消す。まだ届いていない記録は残す */
-export function disconnect() { localStorage.removeItem(LS.settings); localStorage.removeItem(LS.cache); }
+export function disconnect() { localStorage.removeItem(LS.settings); localStorage.removeItem(LS.cache); localStorage.removeItem(LS.shops); }
 
 /** 端末にためる。入りきらないときは例外になるので、呼ぶ側で知らせる */
 export function addOps(list) { write(LS.ops, [...getOps(), ...list.map(op => ({ ...op, key: crypto.randomUUID() }))]); }
@@ -74,6 +74,16 @@ export async function photoBlob(id) {
   const jpeg = new Blob([blob], { type: 'image/jpeg' });
   await putPhoto(id, jpeg).catch(() => {});
   return jpeg;
+}
+
+/** 外食の栄養。端末に控えを置き、Cmd のものが変わったときだけ取り直す */
+export const getShops = () => read(LS.shops, null)?.doc || null;
+export async function refreshShops() {
+  const ref = getSettings().branch.trim(), dir = GAISHOKU.slice(0, GAISHOKU.lastIndexOf('/'));
+  const sha = (await api(`contents/${filePath(dir)}?ref=${ref}`)).find(f => f.path === GAISHOKU)?.sha;
+  if (!sha) { localStorage.removeItem(LS.shops); return; }
+  if (read(LS.shops, null)?.sha === sha) return;
+  write(LS.shops, { sha, doc: parse(await file(GAISHOKU, ref), GAISHOKU, null) });
 }
 
 async function pull() {
