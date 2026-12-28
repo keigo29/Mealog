@@ -8,6 +8,8 @@ export const PATHS = {
 };
 /** 写真と、Ray が書く下書き。1枚につき <id>.jpg と <id>.json */
 export const PHOTOS = 'Data/shokuji-photos';
+/** 外食の公式の栄養（tools/build-gaishoku.py で作る）。店のサイトは複製して配れないので、Cmd にだけ置く */
+export const GAISHOKU = 'Data/shokuji-gaishoku.json';
 export const WAITING = '待ち', DRAFT = '下書き';
 export const SLOTS = ['朝', '昼', '間食', '夜', '夜食'];
 export const NUTRIENTS = [
@@ -333,7 +335,8 @@ export function rankFoods(foods, days, today) {
 
 const SAME_WORDS = [['ご飯', 'ごはん', 'ライス', '白米', '水稲めし'], ['鶏', 'とり', 'チキン', 'にわとり'], ['豚', 'ぶた', 'ポーク'], ['牛肉', 'うし', 'ビーフ'],
   ['卵', '玉子', 'たまご', '鶏卵'], ['胸', 'むね'], ['腿', 'もも'], ['鮭', 'さけ', 'サーモン'], ['鯖', 'さば'], ['鮪', 'まぐろ'], ['芋', 'いも'], ['葱', 'ねぎ'],
-  ['人参', 'にんじん'], ['大根', 'だいこん'], ['豆腐', 'とうふ'], ['蕎麦', 'そば'], ['饂飩', 'うどん'], ['林檎', 'りんご'], ['海老', 'えび'], ['蛸', 'たこ'], ['烏賊', 'いか'], ['白菜', 'はくさい'], ['玉ねぎ', 'たまねぎ'], ['牛乳', '普通牛乳'], ['焼き', '焼'], ['納豆', 'なっとう'], ['味噌', 'みそ'], ['砂糖', 'さとう'], ['鰯', 'いわし'], ['鯵', 'あじ'], ['茄子', 'なす'], ['苺', 'いちご'], ['蜜柑', 'みかん'], ['南瓜', 'かぼちゃ']];
+  ['人参', 'にんじん'], ['大根', 'だいこん'], ['豆腐', 'とうふ'], ['蕎麦', 'そば'], ['饂飩', 'うどん'], ['林檎', 'りんご'], ['海老', 'えび'], ['蛸', 'たこ'], ['烏賊', 'いか'], ['白菜', 'はくさい'], ['玉ねぎ', 'たまねぎ'], ['牛乳', '普通牛乳'], ['焼き', '焼'], ['納豆', 'なっとう'], ['味噌', 'みそ'], ['砂糖', 'さとう'], ['鰯', 'いわし'], ['鯵', 'あじ'], ['茄子', 'なす'], ['苺', 'いちご'], ['蜜柑', 'みかん'], ['南瓜', 'かぼちゃ'],
+  ['マクドナルド', 'マック'], ['すき家', 'すき屋'], ['吉野家', '吉牛', 'よしのや'], ['松屋', 'まつや'], ['牛丼', '牛めし', '牛飯']];
 export const norm = s => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/[\s・,、()（）]/g, '');
 const WORDS = SAME_WORDS.map(g => g.map(norm));
 /** 言いかえも含めて探す。「鶏胸肉」のように続けて書いても、知っている言葉で区切って探す */
@@ -359,6 +362,10 @@ export function searchTable(table, query, limit = 40) {
   return out.sort((a, b) => (norm(b[1]).includes(q) - norm(a[1]).includes(q)) || a[1].length - b[1].length).slice(0, limit);
 }
 export const fromTable = f => ({ name: f[1], serving: 100, unit: 'g', kcal: f[2], protein: f[3], fat: f[4], carbs: f[5], source: `成分表 ${f[0]}` });
+
+/** 外食の1行 [店, 商品, kcal, たんぱく質, 脂質, 炭水化物] を、成分表と同じ並びにして探せるようにする */
+export const shopTable = doc => (Array.isArray(doc?.foods) ? doc.foods : []).filter(f => Array.isArray(f) && f[0] && f[1] && isNum(f[2])).map(f => [f[0], `${f[0]} ${f[1]}`, ...f.slice(2, 6)]);
+export const fromShop = (f, date) => ({ name: f[1], serving: 1, unit: '食', kcal: f[2], protein: f[3], fat: f[4], carbs: f[5], source: `${f[0]}公式 ${date || ''}`.trim() });
 
 /** 写真の下書き → 食品の形。数字は、自分の食品リスト → 成分表 → AI の見立て の順に使う。
     成分表は、AI の見立てと 100g あたりのカロリーが大きく違うときは、別の食べ物とみなして使わない */

@@ -32,6 +32,7 @@ const today = () => C.iso(new Date());
 const ui = { view: 'today', date: today(), week: C.mondayOf(today()), slot: '朝', query: '', known: today(), sync: { busy: false, error: '' } };
 let state = cmd.currentState();
 let table = null; // 食品成分表
+let shops = C.shopTable(cmd.getShops()), shopsChecked = false; // 外食
 const tableReady = fetch('data/seibun.json').then(r => { if (!r.ok) throw new Error(); return r.json(); }).then(j => { table = j; if (ui.view === 'record') drawResults(); else if (state.photos.length && !$('#sheet').open) draw(); }).catch(() => { table = { foods: [], failed: true }; });
 
 const slotNow = () => { const t = new Date().getHours() + new Date().getMinutes() / 60; return t < 10.5 ? '朝' : t < 15 ? '昼' : t < 17.5 ? '間食' : t < 22 ? '夜' : '夜食'; };
@@ -70,6 +71,7 @@ async function sync(manual = false) {
   // 入力中の画面は作り直さない
   if (ui.view !== 'record' && !$('#sheet').open && (failed || manual || JSON.stringify(state) !== before)) draw(); else drawSync();
   watchPhotos();
+  if (!failed) checkShops();
   if (again) { again = false; sync(); }
 }
 /** Ray が写真を見ている間は、画面を開いていれば30秒ごとに結果を見に行く */
@@ -77,6 +79,13 @@ let photoTimer;
 function watchPhotos() {
   clearTimeout(photoTimer);
   if (state.photos.some(p => p.status === C.WAITING)) photoTimer = setTimeout(() => { if (document.visibilityState === 'visible') sync(); }, 30000);
+}
+/** 外食の栄養を、開くたびに1回だけ確かめる。取れなくても、記録はそのまま使える */
+async function checkShops() {
+  if (shopsChecked || !cmd.connected()) return;
+  shopsChecked = true;
+  try { await cmd.refreshShops(); shops = C.shopTable(cmd.getShops()); if (ui.view === 'record') drawResults(); }
+  catch { shopsChecked = false; }
 }
 function syncStatus() {
   // 食品の登録は記録と一緒に送るので、件数は食事で数える
@@ -234,16 +243,20 @@ function drawResults() {
   const hit = C.matcher(q);
   const mine = ranked.filter(r => hit(r.food.name)).slice(0, 20);
   const base = table ? C.searchTable(table.foods, q) : [];
+  const out = C.searchTable(shops, q, 1000), date = cmd.getShops()?.date;
   box.replaceChildren(h('div', { class: 'stack' },
     mine.length > 0 && h('section', { class: 'section' }, h('h2', {}, '登録した食品'), h('ul', { class: 'card list' }, mine.map(r => h('li', { class: 'found' },
       h('button', { type: 'button', class: 'pick', onclick: () => quickAdd(r) }, foodLines(r.food, r.amount)),
       iconBtn('sliders-horizontal', `${r.food.name}の量を変えて記録`, () => openSheet({ mode: 'add', food: r.food, amount: r.amount })))))),
+    out.length > 0 && h('section', { class: 'section' }, h('h2', {}, '外食'), h('ul', { class: 'card list' }, out.slice(0, 30).map(f => h('li', { class: 'found' },
+      h('button', { type: 'button', class: 'pick', onclick: () => openSheet({ mode: 'add', food: C.fromShop(f, date), fresh: true }) }, foodLines(C.fromShop(f, date), 1))))),
+    h('p', { class: 'sub' }, `${out.length > 30 ? `ほかに${out.length - 30}件あります。店や大きさも入れると絞れます。` : ''}各店の公式の数字です${date ? `（${date} 時点）` : ''}`)),
     base.length > 0 && h('section', { class: 'section' }, h('h2', {}, '食品成分表'), h('ul', { class: 'card list' }, base.map(f => h('li', { class: 'found' },
       h('button', { type: 'button', class: 'pick', onclick: () => openSheet({ mode: 'add', food: C.fromTable(f), fresh: true }) }, foodLines(C.fromTable(f), 100)))))),
     !table && h('p', { class: 'sub' }, '食品成分表を読み込んでいます'),
     table?.failed && h('p', { class: 'note' }, icon('triangle-alert'), '食品成分表を読み込めませんでした。開き直してください'),
-    !mine.length && !base.length && table && h('section', { class: 'card stack' }, h('p', {}, `「${q}」は見つかりませんでした。`), h('button', { type: 'button', class: 'with', onclick: () => openNew({ name: q }) }, icon('plus'), 'この名前で登録')),
-    (mine.length > 0 || base.length > 0) && h('button', { type: 'button', class: 'with wide', style: 'background:var(--card)', onclick: () => openNew({ name: q }) }, icon('plus'), '新しく登録')));
+    !mine.length && !base.length && !out.length && table && h('section', { class: 'card stack' }, h('p', {}, `「${q}」は見つかりませんでした。`), h('button', { type: 'button', class: 'with', onclick: () => openNew({ name: q }) }, icon('plus'), 'この名前で登録')),
+    (mine.length > 0 || base.length > 0 || out.length > 0) && h('button', { type: 'button', class: 'with wide', style: 'background:var(--card)', onclick: () => openNew({ name: q }) }, icon('plus'), '新しく登録')));
 }
 function foodLines(food, amount) {
   const v = C.scale(food, amount);
